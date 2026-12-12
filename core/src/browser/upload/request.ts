@@ -29,6 +29,7 @@ const UPLOAD_STREAM_INTERRUPTED = {
     message: 'Upload connection ended before Google confirmed every file.'
 } as const satisfies ApplicationError;
 const MAX_EVENT_CHARACTERS = 16 * 1024;
+const ZERO_PADDING = new Uint8Array(64 * 1024);
 
 /** One planned chunk: its metadata, its slice of the original file, and its split header. */
 export interface TransportChunk {
@@ -60,23 +61,6 @@ function parseEvent(data: string): Result<UploadEvent, ApplicationError> {
     );
 }
 
-function readEvent(
-    reader: ReadableStreamDefaultReader<EventSourceMessage>
-): AsyncResult<UploadEvent, ApplicationError> {
-    return Ok(undefined).andThenAsync(async () => {
-        let next: Awaited<ReturnType<typeof reader.read>>;
-
-        try {
-            next = await reader.read();
-        } catch {
-            return Err(UPLOAD_STREAM_INTERRUPTED);
-        }
-        if (next.done) return Err(UPLOAD_STREAM_INTERRUPTED);
-
-        return parseEvent(next.value.data);
-    });
-}
-
 function readUploadResponse(
     response: Response,
     onEvent: (event: UploadEvent) => Result<void, ApplicationError>
@@ -100,23 +84,31 @@ function readUploadResponse(
 
         try {
             while (true) {
-                const received = await readEvent(reader);
+                let next: ReadableStreamReadResult<EventSourceMessage>;
+                try {
+                    next = await reader.read();
+                } catch {
+                    return Err(UPLOAD_STREAM_INTERRUPTED);
+                }
+                if (next.done) return Err(UPLOAD_STREAM_INTERRUPTED);
 
-                const handled = received.andThen((event): Result<boolean, ApplicationError> => {
-                    if (
-                        event.type === UploadEventType.Error &&
-                        event.retryAfterSeconds !== undefined
-                    )
-                        return Err({
-                            code: 'THROTTLED',
-                            message: event.error,
-                            retryAfterSeconds: event.retryAfterSeconds
-                        } as const);
-                    if (event.type === UploadEventType.Error)
-                        return Err({ code: 'UPLOAD_FAILED', message: event.error } as const);
+                const handled = parseEvent(next.value.data).andThen(
+                    (event): Result<boolean, ApplicationError> => {
+                        if (
+                            event.type === UploadEventType.Error &&
+                            event.retryAfterSeconds !== undefined
+                        )
+                            return Err({
+                                code: 'THROTTLED',
+                                message: event.error,
+                                retryAfterSeconds: event.retryAfterSeconds
+                            } as const);
+                        if (event.type === UploadEventType.Error)
+                            return Err({ code: 'UPLOAD_FAILED', message: event.error } as const);
 
-                    return onEvent(event).map(() => event.type === UploadEventType.Complete);
-                });
+                        return onEvent(event).map(() => event.type === UploadEventType.Complete);
+                    }
+                );
                 const terminal = handled.match<Result<void, ApplicationError> | null>({
                     Ok: (complete) => (complete ? Ok(undefined) : null),
                     Err: (error) => Err(error)
@@ -150,9 +142,14 @@ export function uploadRequest(
 
 /** The finished BMP is assembled lazily from the file slice, so it is never copied in memory. */
 function encodeChunk(payload: Blob, header: SplitHeader): Result<Blob, ApplicationError> {
-    return encodeSplitPrefix(header).map(
-        ({ prefix, paddingSize }) => new Blob([prefix, payload, new Uint8Array(paddingSize)])
-    );
+    return encodeSplitPrefix(header).map(({ prefix, paddingSize }) => {
+        if (paddingSize === 0) return new Blob([prefix, payload]);
+        const padding =
+            paddingSize <= ZERO_PADDING.length
+                ? ZERO_PADDING.subarray(0, paddingSize)
+                : new Uint8Array(paddingSize);
+        return new Blob([prefix, payload, padding]);
+    });
 }
 
 /** Send a finished BMP to the same-origin Phodrive API, which relays it to Google as it arrives. */

@@ -41,6 +41,8 @@ test('concurrent hashing isolates reusable states and failed reads cannot contam
 test('bounded native hashing agrees with SHA256, caches identity and falls back when unavailable', async () => {
     const bytes = new Uint8Array(64 * 1024).fill(42);
     const expected = createHash('sha256').update(bytes).digest('hex');
+    // Exercise the browser WebCrypto + WASM fallback path by disabling Node builtin crypto.
+    const builtin = vi.spyOn(process, 'getBuiltinModule').mockReturnValue(undefined);
     const digest = vi.spyOn(crypto.subtle, 'digest');
     try {
         const file = new File([bytes], 'native.bin');
@@ -61,6 +63,7 @@ test('bounded native hashing agrees with SHA256, caches identity and falls back 
         expect(fallbackProgress).toEqual([bytes.length]);
     } finally {
         digest.mockRestore();
+        builtin.mockRestore();
     }
 });
 
