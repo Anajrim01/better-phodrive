@@ -5,7 +5,6 @@ import type { ReceivedUpload } from './input';
 
 const TRANSFER_BLOCK_BYTES = 64 * 1024;
 const ZERO_BLOCK = new Uint8Array(TRANSFER_BLOCK_BYTES);
-const EMPTY_BYTES = new Uint8Array(0);
 
 export interface UploadBmpSource {
     body: ReadableStream<Uint8Array>;
@@ -20,8 +19,7 @@ function createBmpStream(
     input: ReceivedUpload,
     expectedLength: number,
     onPull: (
-        readPayload: () => Promise<Uint8Array | null | ServerError>,
-        finish: () => ServerError | null
+        readPayload: () => Promise<Uint8Array | null | ServerError>
     ) => Promise<Uint8Array | null | ServerError>
 ): { body: ReadableStream<Uint8Array>; verified: AsyncResult<void, ServerError> } {
     const reader = input.payload.getReader();
@@ -33,7 +31,6 @@ function createBmpStream(
     });
 
     const stop = async (error: ServerError, controller?: ReadableStreamDefaultController) => {
-        if (closed) return;
         closed = true;
         settle(Err(error));
         controller?.error(error);
@@ -70,7 +67,7 @@ function createBmpStream(
             async pull(controller) {
                 if (closed) return;
 
-                const block = await onPull(readPayload, () => null);
+                const block = await onPull(readPayload);
                 if (closed) return;
 
                 if (block === null) {
@@ -99,7 +96,7 @@ export function encodeUploadBmp(input: ReceivedUpload): UploadBmpSource {
     const hash = createHash('sha1');
     let prefixSent = false;
     let payloadDone = false;
-    let pending: Uint8Array = EMPTY_BYTES;
+    let pending: Uint8Array = new Uint8Array();
     let padding = input.bmp.paddingSize;
 
     const { body, verified } = createBmpStream(
@@ -124,19 +121,14 @@ export function encodeUploadBmp(input: ReceivedUpload): UploadBmpSource {
             }
 
             if (pending.length) {
-                const block =
-                    pending.length <= TRANSFER_BLOCK_BYTES
-                        ? pending
-                        : pending.subarray(0, TRANSFER_BLOCK_BYTES);
-                pending =
-                    block.length === pending.length ? EMPTY_BYTES : pending.subarray(block.length);
+                const block = pending.subarray(0, TRANSFER_BLOCK_BYTES);
+                pending = pending.subarray(block.length);
                 hash.update(block);
                 return block;
             }
 
             if (padding > 0) {
-                const block =
-                    padding >= TRANSFER_BLOCK_BYTES ? ZERO_BLOCK : ZERO_BLOCK.subarray(0, padding);
+                const block = ZERO_BLOCK.subarray(0, padding);
                 padding -= block.length;
                 hash.update(block);
                 return block;

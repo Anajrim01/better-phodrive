@@ -155,10 +155,8 @@ export function filterFiles(
     type: string,
     modifiedDays: string
 ): FileGroup[] {
-    const query = searchTerm ? searchTerm.toLocaleLowerCase() : '';
-    const modifiedSince = modifiedDays ? Date.now() - Number(modifiedDays) * DAY_MS : 0;
-
-    if (!query && !type && !modifiedDays) return files.slice();
+    const query = searchTerm.toLocaleLowerCase();
+    const modifiedSince = Date.now() - Number(modifiedDays) * DAY_MS;
 
     return files.filter((file) => {
         if (query && !file.name.toLocaleLowerCase().includes(query)) return false;

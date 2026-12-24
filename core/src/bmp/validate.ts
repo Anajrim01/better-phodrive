@@ -4,7 +4,7 @@ const HEX_NIBBLE = new Int8Array(128).fill(-1);
 for (let i = 0; i < 10; i++) HEX_NIBBLE[48 + i] = i;
 for (let i = 0; i < 6; i++) HEX_NIBBLE[97 + i] = 10 + i;
 
-export function isLowerHex(value: unknown, length: number): value is string {
+function isLowerHex(value: unknown, length: number): value is string {
     if (typeof value !== 'string' || value.length !== length) return false;
     for (let i = 0; i < length; i++) {
         const code = value.charCodeAt(i);

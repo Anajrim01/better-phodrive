@@ -58,21 +58,15 @@ export function payloadStream(stream: BusboyFileStream): ReadableStream<Uint8Arr
 /** Feed a Web ReadableStream into a Node Readable with demand-driven pulls (faster than Readable.fromWeb). */
 function requestReadable(body: ReadableStream<Uint8Array>): Readable {
     const reader = body.getReader();
-    let pulling = false;
 
     return new Readable({
         highWaterMark: 64 * 1024,
         read() {
-            if (pulling) return;
-            pulling = true;
             reader.read().then(
                 (next) => {
-                    pulling = false;
-                    if (next.done) this.push(null);
-                    else this.push(next.value);
+                    this.push(next.done ? null : next.value);
                 },
                 (err) => {
-                    pulling = false;
                     this.destroy(err instanceof Error ? err : new Error(String(err)));
                 }
             );

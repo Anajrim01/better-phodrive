@@ -29,7 +29,6 @@ const UPLOAD_STREAM_INTERRUPTED = {
     message: 'Upload connection ended before Google confirmed every file.'
 } as const satisfies ApplicationError;
 const MAX_EVENT_CHARACTERS = 16 * 1024;
-const ZERO_PADDING = new Uint8Array(64 * 1024);
 
 /** One planned chunk: its metadata, its slice of the original file, and its split header. */
 export interface TransportChunk {
@@ -142,14 +141,9 @@ export function uploadRequest(
 
 /** The finished BMP is assembled lazily from the file slice, so it is never copied in memory. */
 function encodeChunk(payload: Blob, header: SplitHeader): Result<Blob, ApplicationError> {
-    return encodeSplitPrefix(header).map(({ prefix, paddingSize }) => {
-        if (paddingSize === 0) return new Blob([prefix, payload]);
-        const padding =
-            paddingSize <= ZERO_PADDING.length
-                ? ZERO_PADDING.subarray(0, paddingSize)
-                : new Uint8Array(paddingSize);
-        return new Blob([prefix, payload, padding]);
-    });
+    return encodeSplitPrefix(header).map(
+        ({ prefix, paddingSize }) => new Blob([prefix, payload, new Uint8Array(paddingSize)])
+    );
 }
 
 /** Send a finished BMP to the same-origin Phodrive API, which relays it to Google as it arrives. */

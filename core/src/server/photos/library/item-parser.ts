@@ -190,8 +190,7 @@ export function parseLibraryItem(
         Err: () => null
     });
     if (mediaKey === null) return SERVER_ERRORS.INVALID_UTF_8_IN_RESPONSE;
-    if (fp.length !== SHA1_BYTES || !mediaKey || !Number.isSafeInteger(details.at))
-        return SERVER_ERRORS.INVALID_FILE_METADATA;
+    if (fp.length !== SHA1_BYTES || !mediaKey) return SERVER_ERRORS.INVALID_FILE_METADATA;
 
     return {
         size: details.size,

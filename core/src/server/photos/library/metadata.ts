@@ -44,7 +44,7 @@ export function parseLibraryPage(
 
     const items: LibraryCandidate[] = [];
     let failedCount = 0;
-    let nextTokenOffset = -1;
+    let nextTokenOffset = 0;
     let nextTokenLength = 0;
     let nextTokenSeen = false;
 
@@ -53,7 +53,7 @@ export function parseLibraryPage(
         outer.offset,
         outer.offset + outer.length,
         (field) => {
-            if (field === 1 && !nextTokenSeen) nextTokenSeen = true;
+            if (field === 1) nextTokenSeen = true;
         },
         (field, offset, length) => {
             if (field === 1 && !nextTokenSeen) {
@@ -75,10 +75,11 @@ export function parseLibraryPage(
     const warnings: LibraryWarning[] = failedCount
         ? [{ code: 'ENTRY_PARSE_FAILED', count: failedCount }]
         : [];
-    const nextPageToken =
-        nextTokenOffset !== -1 && nextTokenLength > 0
-            ? data.toString('base64url', nextTokenOffset, nextTokenOffset + nextTokenLength)
-            : '';
+    const nextPageToken = data.toString(
+        'base64url',
+        nextTokenOffset,
+        nextTokenOffset + nextTokenLength
+    );
 
     return Ok({ items, nextPageToken, warnings });
 }
