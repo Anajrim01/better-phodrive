@@ -1,5 +1,5 @@
 import type { RemoteBmp } from '@madkarmaa/phodrive-core/models';
-import { listBmps } from '@madkarmaa/phodrive-core/server/photos';
+import { listDrivePages, listBmps } from '@madkarmaa/phodrive-core/server/photos';
 import {
     createThrottleCoordinator,
     type ThrottleCoordinator,
@@ -140,7 +140,7 @@ test('a cold foldered multi-chunk file keeps the folder only on chunk 0', async 
     expectCounts(counts, { auth: 1, library: 1, prepare: 3, media: 3 });
 });
 
-test('many unique cold candidates cost one probe each across pages', async () => {
+test('cold lookahead stops once it can prove the next page has files', async () => {
     const first = Array.from({ length: 60 }, (_, index) =>
         chunk(`cold-${index}`, 0, true, Uint8Array.of(index + 1), {
             name: `cold-${index}.bin`
@@ -158,14 +158,23 @@ test('many unique cold candidates cost one probe each across pages', async () =>
     ]);
     const counts = emptyCounts();
     const store = memoryStore();
-    const result = await readAll(store, budgetFetcher(pages, items, counts), scope());
+    const fetcher = budgetFetcher(pages, items, counts);
+    const firstPage = await listBmps(EMAIL, TOKEN, '', fetcher, store, scope());
+    const initial = firstPage.unwrap();
 
-    expect(result).toHaveLength(100);
+    expect(initial.items).toHaveLength(60);
+    expect(initial.nextPageToken).toBeTruthy();
+    expectCounts(counts, { auth: 1, library: 2, prepare: 64, media: 64 });
+    expect(store.rows.size).toBe(64);
+
+    const next = await listBmps(EMAIL, TOKEN, initial.nextPageToken, fetcher, store, scope());
+
+    expect(next.unwrap().items).toHaveLength(40);
     expectCounts(counts, { auth: 2, library: 3, prepare: 100, media: 100 });
     expect(store.rows.size).toBe(100);
 });
 
-test('a repeat scan with a complete index makes no probes', async () => {
+test('a warm two-page refresh reuses authentication and the lookahead with no probes', async () => {
     const first = Array.from({ length: 60 }, (_, index) =>
         chunk(`warm-${index}`, 0, true, Uint8Array.of(index + 1), {
             name: `warm-${index}.bin`
@@ -187,10 +196,22 @@ test('a repeat scan with a complete index makes no probes', async () => {
     await readAll(store, budgetFetcher(pages, items, coldCounts), scope());
 
     const warmCounts = emptyCounts();
-    const warm = await readAll(store, budgetFetcher(pages, items, warmCounts), scope());
+    const warm = await listDrivePages(
+        EMAIL,
+        TOKEN,
+        '',
+        budgetFetcher(pages, items, warmCounts),
+        store,
+        scope(),
+        2
+    );
 
-    expect(warm).toHaveLength(100);
-    expectCounts(warmCounts, { auth: 2, library: 3, prepare: 0, media: 0 });
+    expect(warm.unwrap()).toMatchObject({
+        pageTokens: ['', Buffer.from('page-2').toString('base64url')],
+        nextPageToken: ''
+    });
+    expect(warm.unwrap().items).toHaveLength(100);
+    expectCounts(warmCounts, { auth: 1, library: 2, prepare: 0, media: 0 });
 });
 
 test('one changed chunk among indexed candidates probes only that chunk', async () => {
