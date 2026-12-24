@@ -5,13 +5,15 @@ import { encodeSplitBmp } from '../helpers/split-bmp';
 
 test('concurrent hashing isolates reusable states and failed reads cannot contaminate later files', async () => {
     const damaged = new File([new Uint8Array(2 * 1024 * 1024).fill(99)], 'damaged.bin');
-    const slice = damaged.slice.bind(damaged);
-    vi.spyOn(damaged, 'slice').mockImplementation((start, end) => {
-        if (!start) return slice(start, end);
-        const blob = new Blob();
-        vi.spyOn(blob, 'arrayBuffer').mockRejectedValue(new Error('read failure'));
-        return blob;
-    });
+    let pulls = 0;
+    vi.spyOn(damaged, 'stream').mockReturnValue(
+        new ReadableStream({
+            pull(controller) {
+                if (pulls++) controller.error(new Error('read failure'));
+                else controller.enqueue(new Uint8Array(1024).fill(99));
+            }
+        })
+    );
     const failed = await hashFile(damaged, () => {});
     expect(failed.unwrapErr().code).toBe('FILE_READ_FAILED');
 

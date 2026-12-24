@@ -15,7 +15,7 @@ import {
     type StreamingHasher
 } from '../hashers';
 
-export const HASH_BLOCK_BYTES = 1024 * 1024;
+const HASH_BLOCK_BYTES = 1024 * 1024;
 // Avoid native WebCrypto call overhead for tiny browser files; cap whole-buffer reads at 16 MiB.
 const NATIVE_HASH_MIN_BYTES = 32 * 1024;
 const BROWSER_NATIVE_MAX_BYTES = 16 * 1024 * 1024;
@@ -25,17 +25,13 @@ const FILE_HASHES = new WeakMap<File, string>();
 const AVAILABLE_SHA256_HASHERS: IHasher[] = [];
 const AVAILABLE_SHA1_HASHERS: IHasher[] = [];
 
-/** Stream a Blob into a native or WASM hasher in bounded chunks, reporting progress as bytes arrive. */
+/** Read small Blobs at once and stream larger ones, reporting progress as bytes arrive. */
 async function hashBlob(
     blob: Blob,
     hasher: StreamingHasher,
     onProgress?: (read: number) => void
 ): Promise<Result<void, ApplicationError>> {
-    if (
-        blob.size > HASH_BLOCK_BYTES &&
-        typeof blob.stream === 'function' &&
-        blob.slice === Blob.prototype.slice
-    ) {
+    if (blob.size > HASH_BLOCK_BYTES) {
         const reader = blob.stream().getReader();
         let read = 0;
         try {
@@ -59,18 +55,18 @@ async function hashBlob(
         }
     }
 
-    for (let offset = 0; offset < blob.size; offset += HASH_BLOCK_BYTES) {
-        let bytes: ArrayBuffer;
-        try {
-            bytes = await blob.slice(offset, offset + HASH_BLOCK_BYTES).arrayBuffer();
-        } catch {
-            return Err(FILE_READ_ERROR);
-        }
+    if (!blob.size) return Ok(undefined);
 
-        const updated = updateHasher(hasher, new Uint8Array(bytes));
-        if (updated.isErr()) return updated;
-        onProgress?.(Math.min(offset + HASH_BLOCK_BYTES, blob.size));
+    let bytes: ArrayBuffer;
+    try {
+        bytes = await blob.slice(0, blob.size).arrayBuffer();
+    } catch {
+        return Err(FILE_READ_ERROR);
     }
+
+    const updated = updateHasher(hasher, new Uint8Array(bytes));
+    if (updated.isErr()) return updated;
+    onProgress?.(blob.size);
 
     return Ok(undefined);
 }
@@ -100,7 +96,7 @@ function hashFileNatively(file: File, subtle: SubtleCrypto): AsyncResult<string,
     });
 }
 
-/** Read the original in bounded slices; a retry can reuse its immutable File's identity. */
+/** Read the original without buffering large files; a retry can reuse its immutable File's identity. */
 export function hashFile(
     file: File,
     onProgress: (read: number) => void
