@@ -37,14 +37,14 @@ export function fileKey(file: { email: string; fileId: string; accountId?: strin
 }
 
 export function groupChunks(items: UploadedChunk[]): FileGroup[] {
+    const groups: FileGroup[] = [];
     const byOwner = new Map<string, Map<string, FileGroup>>();
     let chunkPositions: Map<FileGroup, Map<number, number>> | undefined;
     let lastOwner = '';
     let lastOwnerMap: Map<string, FileGroup> | undefined;
 
-    for (let i = 0; i < items.length; i++) {
-        const chunk = items[i];
-        const owner = chunk.accountId ?? chunk.email;
+    for (const chunk of items) {
+        const owner = ownerKey(chunk);
         if (owner !== lastOwner || !lastOwnerMap) {
             lastOwner = owner;
             lastOwnerMap = byOwner.get(owner);
@@ -58,7 +58,7 @@ export function groupChunks(items: UploadedChunk[]): FileGroup[] {
         const group = ownerMap.get(chunk.fileId);
         if (!group) {
             const name = chunk.displayName ?? chunk.originalName;
-            ownerMap.set(chunk.fileId, {
+            const created: FileGroup = {
                 email: chunk.email,
                 ...(chunk.accountId ? { accountId: chunk.accountId } : {}),
                 fileHash: chunk.fileHash,
@@ -69,7 +69,9 @@ export function groupChunks(items: UploadedChunk[]): FileGroup[] {
                 chunkCount: null,
                 chunks: [chunk],
                 complete: false
-            });
+            };
+            ownerMap.set(chunk.fileId, created);
+            groups.push(created);
             continue;
         }
 
@@ -108,37 +110,24 @@ export function groupChunks(items: UploadedChunk[]): FileGroup[] {
         }
     }
 
-    const result: FileGroup[] = [];
-    for (const ownerMap of byOwner.values()) {
-        for (const group of ownerMap.values()) {
-            const chunks = group.chunks;
-            if (chunks.length === 1) {
-                const only = chunks[0];
-                group.at = only.at;
-                group.chunkCount = only.isLast ? only.chunkIndex + 1 : null;
-                group.complete = only.isLast && only.chunkIndex === 0;
-                result.push(group);
-                continue;
-            }
-
-            chunks.sort((first, second) => first.chunkIndex - second.chunkIndex);
-            let latest = 0;
-            let chunkCount: number | null = null;
-            let contiguous = true;
-            for (let i = 0; i < chunks.length; i++) {
-                const chunk = chunks[i];
-                if (chunk.at > latest) latest = chunk.at;
-                if (chunkCount === null && chunk.isLast) chunkCount = chunk.chunkIndex + 1;
-                if (chunk.chunkIndex !== i) contiguous = false;
-            }
-            group.at = latest;
-            group.chunkCount = chunkCount;
-            group.complete = contiguous && chunkCount === chunks.length;
-            result.push(group);
+    for (const group of groups) {
+        const chunks = group.chunks;
+        chunks.sort((first, second) => first.chunkIndex - second.chunkIndex);
+        let latest = 0;
+        let chunkCount: number | null = null;
+        let contiguous = true;
+        for (let i = 0; i < chunks.length; i++) {
+            const chunk = chunks[i];
+            if (chunk.at > latest) latest = chunk.at;
+            if (chunkCount === null && chunk.isLast) chunkCount = chunk.chunkIndex + 1;
+            if (chunk.chunkIndex !== i) contiguous = false;
         }
+        group.at = latest;
+        group.chunkCount = chunkCount;
+        group.complete = contiguous && chunkCount === chunks.length;
     }
 
-    return result;
+    return groups;
 }
 
 /** Split grouped chunks into the active Files view and the Trash view. */
