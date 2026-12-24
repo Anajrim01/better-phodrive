@@ -5,7 +5,7 @@ import Varint from 'varint';
 import type { SplitHeader } from '../models';
 import { hasValidHeaderFields, isValidSplitHeader, writeValidatedHex32 } from './validate';
 
-export { isLowerHex, isValidFolderPath, isValidSplitHeader } from './validate';
+export { isValidFolderPath, isValidSplitHeader } from './validate';
 
 export const MAX_PHOTOS_BMP_BYTES = 200_000_000;
 export const MAX_CHUNK_PAYLOAD_BYTES = 195_000_000;
@@ -161,11 +161,18 @@ export function encodeSplitPrefix(input: SplitHeader): Result<
     );
     if (prefixSize > MAX_SPLIT_HEADER_BYTES) return Err(BMP_ERRORS.INVALID_CHUNK_METADATA);
 
+    const prefix = new Uint8Array(prefixSize);
+    const hashOffset = BMP_HEADER_BYTES + SPLIT_MAGIC.length;
+    if (
+        !writeValidatedHex32(prefix, hashOffset, input.fileHash) ||
+        !writeValidatedHex32(prefix, hashOffset + FILE_HASH_BYTES, input.fileId)
+    )
+        return Err(BMP_ERRORS.INVALID_CHUNK_METADATA);
+
     const layout = computeBmpDimensions(prefixSize - BMP_HEADER_BYTES + input.payloadSize);
     if ('code' in layout) return Err(layout);
 
     const { width, height, total } = layout;
-    const prefix = new Uint8Array(prefixSize);
     prefix[0] = 66;
     prefix[1] = 77;
     writeUint32LE(prefix, 2, total);
@@ -177,18 +184,8 @@ export function encodeSplitPrefix(input: SplitHeader): Result<
     prefix[28] = 24;
     writeUint32LE(prefix, 34, total - BMP_HEADER_BYTES);
 
-    let offset = BMP_HEADER_BYTES;
-    const magic = folderEnc ? SPLIT_MAGIC_WITH_FOLDER : SPLIT_MAGIC;
-    prefix.set(magic, offset);
-    offset += magic.length;
-    if (!writeValidatedHex32(prefix, offset, input.fileHash))
-        return Err(BMP_ERRORS.INVALID_CHUNK_METADATA);
-    offset += FILE_HASH_BYTES;
-    if (!writeValidatedHex32(prefix, offset, input.fileId))
-        return Err(BMP_ERRORS.INVALID_CHUNK_METADATA);
-    offset += FILE_HASH_BYTES;
-
-    offset = writeVarint(input.chunkIndex, prefix, offset);
+    prefix.set(folderEnc ? SPLIT_MAGIC_WITH_FOLDER : SPLIT_MAGIC, BMP_HEADER_BYTES);
+    let offset = writeVarint(input.chunkIndex, prefix, hashOffset + 2 * FILE_HASH_BYTES);
     prefix[offset++] = input.flags;
     offset = writeVarint(input.payloadSize, prefix, offset);
 

@@ -7,13 +7,13 @@ const MAX_SAFE = Number.MAX_SAFE_INTEGER;
 const TWO_POW_28 = 0x10000000;
 
 /** Mutable cursor shared by protobuf readers so hot loops allocate nothing per varint. */
-export interface VarintCursor {
+interface VarintCursor {
     offset: number;
     value: number;
 }
 
 /** Decode one unsigned base-128 varint at `cursor.offset`, advancing `cursor.offset` on success. */
-export function readProtobufVarint(
+function readProtobufVarint(
     data: Uint8Array,
     end: number,
     cursor: VarintCursor
@@ -42,17 +42,16 @@ export function readProtobufVarint(
 
     let value = low;
     let multiplier = TWO_POW_28;
-    while (pos < end) {
+    while (pos < end && multiplier <= MAX_SAFE) {
         const b = data[pos++];
         value += (b & 0x7f) * multiplier;
-        if (value > MAX_SAFE) return SERVER_ERRORS.OVERSIZED_PROTOBUF_INTEGER;
         if (b < 0x80) {
+            if (value > MAX_SAFE) return SERVER_ERRORS.OVERSIZED_PROTOBUF_INTEGER;
             cursor.offset = pos;
             cursor.value = value;
             return null;
         }
         multiplier *= 128;
-        if (multiplier > MAX_SAFE) return SERVER_ERRORS.OVERSIZED_PROTOBUF_INTEGER;
     }
 
     return SERVER_ERRORS.INVALID_PROTOBUF_INTEGER;

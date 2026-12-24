@@ -77,7 +77,7 @@ export class SplitBmpReader {
                 const part = block.subarray(0, prefix.length - this.offset);
                 prefix.set(part, this.offset);
                 this.offset += part.length;
-                this.pending = part.length === block.length ? EMPTY : block.subarray(part.length);
+                this.pending = block.subarray(part.length);
             }
 
             return checkDownloadedPrefix(prefix, expected, this.received).map((layout) => {
@@ -105,22 +105,13 @@ export class SplitBmpReader {
                 if (this.received > this.totalSize)
                     return Err(SERVER_ERRORS.INVALID_DOWNLOADED_BMP);
 
-                const remaining = this.payloadEnd - this.offset;
-                if (remaining <= 0) {
-                    if (hasNonZeroByte(block, 0)) return Err(SERVER_ERRORS.INVALID_DOWNLOADED_BMP);
-                    this.offset += block.length;
-                    continue;
-                }
-
-                if (block.length <= remaining) {
-                    this.offset += block.length;
-                    return Ok(block);
-                }
-
-                if (hasNonZeroByte(block, remaining))
+                // Anything after the payload must be zero padding.
+                const payload = block.subarray(0, Math.max(0, this.payloadEnd - this.offset));
+                if (hasNonZeroByte(block, payload.length))
                     return Err(SERVER_ERRORS.INVALID_DOWNLOADED_BMP);
+
                 this.offset += block.length;
-                return Ok(block.subarray(0, remaining));
+                if (payload.length) return Ok(payload);
             }
 
             return Ok(null);
