@@ -1,6 +1,6 @@
 <script lang="ts">
     import { Button } from 'noph-ui';
-    import { getContext, onMount, tick } from 'svelte';
+    import { getContext, onMount, tick, untrack } from 'svelte';
     import type { FileGroup } from '@madkarmaa/phodrive-core/files';
     import {
         FILE_LOCATION_CONTROLS,
@@ -20,7 +20,8 @@
     // Rename starts from the row actions; open the field with the current name selected.
     $effect(() => {
         if (!renaming) return;
-        name = file.name;
+        // A background refresh replaces `file`; it must not reset the text being typed.
+        name = untrack(() => file.name);
         void tick().then(() => {
             field?.focus();
             field?.select();

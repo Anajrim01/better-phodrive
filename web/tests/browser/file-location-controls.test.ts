@@ -130,6 +130,37 @@ test('a new folder is created by moving files into it, then opened', async () =>
     expect(library.folder).toBe('Work/Drafts');
 });
 
+test('select all keeps to one owner and to the edit limit', () => {
+    const chunks = Array.from({ length: 205 }, (_, index) => ({
+        ...chunk('first', 'a'),
+        fileId: index.toString(16).padStart(64, '0'),
+        mediaKey: `first-${index}`
+    }));
+    const { library, locations } = locationsFor([chunk('second', 'b'), ...chunks]);
+    const files = library.files.toSorted((a, b) => a.accountId!.localeCompare(b.accountId!));
+
+    locations.selectAll(files, true);
+    expect(locations.selected).toHaveLength(200);
+    expect(new Set(locations.selected.map((file) => file.accountId))).toEqual(new Set(['first']));
+
+    locations.selectAll(files, false);
+    expect(locations.selected).toEqual([]);
+});
+
+test('moving into the folder the files are already in explains why nothing happens', async () => {
+    const { library, locations } = locationsFor([chunk('first', 'a', 'Work/Drafts')]);
+    const fetch = vi.fn();
+    vi.stubGlobal('fetch', fetch);
+    locations.select(library.files[0], true);
+    locations.startMove();
+    library.openFolder('Work');
+
+    await locations.move('Drafts');
+    expect(fetch).not.toHaveBeenCalled();
+    expect(locations.moving).toBe(true);
+    expect(locations.error).toBe('These files are already in this folder.');
+});
+
 test('a replacement cannot inherit an open rename or a missing selection', async () => {
     const a = chunk('first', 'a', 'Work');
     const b = chunk('second', 'b', 'Elsewhere');

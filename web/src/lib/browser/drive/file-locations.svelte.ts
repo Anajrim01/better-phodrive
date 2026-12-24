@@ -71,21 +71,27 @@ export class DriveFileLocations {
     }
 
     select(file: FileGroup, checked: boolean) {
-        if (!this.canSelect(file)) return;
-        const key = selectionKey(file);
-        if (!checked) {
-            this.keys.delete(key);
-            return;
-        }
-
-        const present = new Set(this.selected.map(selectionKey));
-        for (const saved of this.keys) if (!present.has(saved)) this.keys.delete(saved);
-        this.keys.add(key);
+        this.selectAll([file], checked);
     }
 
     /** Header checkbox: select every visible file this selection can hold, or clear them. */
     selectAll(files: readonly FileGroup[], checked: boolean) {
-        for (const file of files) this.select(file, checked);
+        if (this.disabled || this.moving) return;
+        if (!checked) {
+            for (const file of files) this.keys.delete(selectionKey(file));
+            return;
+        }
+
+        // Collect first: every change to `keys` makes `selected` scan the whole library again.
+        const next = new Set(this.selected.map(selectionKey));
+        const owner = this.owner ?? files.find((file) => this.canEdit(file));
+        for (const file of files) {
+            if (next.size >= MAX_FILE_LOCATION_EDITS) break;
+            if (!owner || !this.canEdit(file)) continue;
+            if (this.group || ownerKey(file) === ownerKey(owner)) next.add(selectionKey(file));
+        }
+        this.keys.clear();
+        for (const key of next) this.keys.add(key);
     }
 
     clearSelection() {
@@ -159,6 +165,10 @@ export class DriveFileLocations {
                 mediaKey: chunk.mediaKey,
                 folder
             });
+        }
+        if (!edits.length) {
+            this.error = 'These files are already in this folder.';
+            return;
         }
         const edited = await this.save(edits, folder, this.group?.id);
         if (!edited) return;

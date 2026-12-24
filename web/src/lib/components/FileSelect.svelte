@@ -15,15 +15,19 @@
     const locations = $derived(readLocations?.());
     const targets = $derived(files ?? (file ? [file] : []));
     const selectedCount = $derived(targets.filter((item) => locations?.isSelected(item)).length);
+    const allSelected = $derived(!!targets.length && selectedCount === targets.length);
     const label = $derived(file ? `Select ${file.name}` : 'Select all files');
 </script>
 
 {#if locations}
     <Checkbox
         aria-label={label}
-        checked={!!targets.length && selectedCount === targets.length}
+        bind:checked={() => allSelected, (checked) => locations.selectAll(targets, checked)}
         indeterminate={selectedCount > 0 && selectedCount < targets.length}
         disabled={!targets.some((item) => locations.canSelect(item))}
-        onchange={(event) => locations.selectAll(targets, event.currentTarget.checked)}
+        onchange={(event) => {
+            // The selection cap can refuse files, so show what was really selected.
+            event.currentTarget.checked = allSelected;
+        }}
     />
 {/if}

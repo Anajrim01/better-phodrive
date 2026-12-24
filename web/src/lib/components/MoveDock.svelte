@@ -1,6 +1,6 @@
 <script lang="ts">
     import { Button, TextField } from 'noph-ui';
-    import { tick } from 'svelte';
+    import { onMount, tick } from 'svelte';
     import type { DriveFileLocations } from '#browser/drive/file-locations.svelte';
 
     /** Bottom bar for move mode: the folder open in the files view is the destination. */
@@ -8,8 +8,12 @@
         locations,
         onclose
     }: { locations: DriveFileLocations; onclose: (moved: boolean) => void } = $props();
+    let dock = $state<HTMLFormElement>();
     let newFolder = $state<string | null>(null);
     let newFolderInput = $state<HTMLInputElement | HTMLTextAreaElement>();
+
+    // The Move button that opened the dock is gone, so keyboard focus moves here.
+    onMount(() => dock?.focus({ preventScroll: true }));
 
     async function startNewFolder() {
         newFolder = '';
@@ -33,6 +37,8 @@
 </script>
 
 <form
+    bind:this={dock}
+    tabindex="-1"
     class="move-dock sticky bottom-0 z-10 mt-4 flex flex-wrap items-center gap-2 border-t border-border bg-panel py-3"
     aria-label="Move files"
     onsubmit={moveHere}
