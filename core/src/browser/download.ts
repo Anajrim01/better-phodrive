@@ -1,4 +1,4 @@
-import { createSHA1, createSHA256, type IHasher } from 'hash-wasm';
+import { createSHA1, createSHA256 } from 'hash-wasm';
 import { Err, Ok, type AsyncResult, type Result } from 'results-ts';
 import type { ApplicationError } from '../errors';
 import type { FileGroup } from '../files';
@@ -7,7 +7,7 @@ import { GOOGLE_ACCOUNT_HEADER } from '../models';
 import { encodeSplitPrefix } from '../bmp/format';
 import { request } from './api';
 import { ChunkVerifier, INTEGRITY_FAILED } from './chunk-verifier';
-import { acquireHasher, digestHasher } from './hashers';
+import { acquireHasher, digestHasher, type StreamingHasher } from './hashers';
 
 const CHUNK_URL = '/api/chunk';
 
@@ -32,8 +32,8 @@ function orderedChunks(item: FileGroup): Result<RemoteBmp[], ApplicationError> {
                 chunk.isLast === (index === chunks.length - 1) &&
                 chunk.fileHash === item.fileHash &&
                 chunk.fileId === item.fileId &&
-                (index !== 0 || chunk.originalName === item.name) &&
-                (index !== 0 || (chunk.folder ?? '') === item.folder)
+                (index !== 0 || (chunk.displayName ?? chunk.originalName) === item.name) &&
+                (index !== 0 || (chunk.displayFolder ?? chunk.folder ?? '') === item.folder)
         );
 
     return complete ? Ok(chunks) : Err(INCOMPLETE_CHUNKS);
@@ -46,8 +46,8 @@ function expectedHeader(item: FileGroup, chunk: RemoteBmp): SplitHeader {
         chunkIndex: chunk.chunkIndex,
         flags: chunk.isLast ? 1 : 0,
         payloadSize: chunk.size,
-        fileName: chunk.chunkIndex === 0 ? item.name : undefined,
-        folder: chunk.chunkIndex === 0 ? item.folder || undefined : undefined
+        fileName: chunk.chunkIndex === 0 ? chunk.originalName : undefined,
+        folder: chunk.chunkIndex === 0 ? chunk.folder : undefined
     };
 }
 
@@ -85,13 +85,13 @@ function readBody(
 function readChunk(
     item: FileGroup,
     chunk: RemoteBmp,
-    fileHasher: IHasher,
+    fileHasher: StreamingHasher,
     parts: Uint8Array<ArrayBuffer>[]
 ): AsyncResult<void, ApplicationError> {
     const header = expectedHeader(item, chunk);
 
     return encodeSplitPrefix(header).andThenAsync(({ prefix, totalSize }) =>
-        acquireHasher(createSHA1).andThenAsync((bmpHasher) => {
+        acquireHasher(createSHA1, [], 'sha1').andThenAsync((bmpHasher) => {
             const verifier = new ChunkVerifier(
                 prefix,
                 header.payloadSize,
@@ -122,7 +122,7 @@ function readChunk(
 /** Decode and verify every chunk in the browser; the server only relays the stored bytes. */
 export function downloadChunks(item: FileGroup): AsyncResult<Blob, ApplicationError> {
     return orderedChunks(item).andThenAsync((chunks) =>
-        acquireHasher(createSHA256).andThenAsync(async (fileHasher) => {
+        acquireHasher(createSHA256, [], 'sha256').andThenAsync(async (fileHasher) => {
             const parts: Uint8Array<ArrayBuffer>[] = [];
 
             for (const chunk of chunks) {

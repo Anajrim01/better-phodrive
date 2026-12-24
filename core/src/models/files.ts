@@ -41,6 +41,50 @@ export const Sha1HexSchema = z.string().regex(/^[a-f0-9]{40}$/);
 
 export const Sha256HexSchema = z.string().regex(/^[a-f0-9]{64}$/);
 
+const DisplayFolderSchema = z.union([z.literal(''), FolderPathSchema]);
+
+const FileLocationEditSchema = z
+    .object({
+        fileId: Sha256HexSchema,
+        mediaKey: z.string().min(1),
+        name: FileNameSchema.max(255).optional(),
+        folder: DisplayFolderSchema.optional()
+    })
+    .refine(({ name, folder }) => name !== undefined || folder !== undefined);
+
+export const MAX_FILE_LOCATION_EDITS = 200;
+export const FileLocationsResponseSchema = z.object({ updated: z.literal(true) });
+
+export const FileLocationsRequestSchema = z.object({
+    files: z
+        .array(FileLocationEditSchema)
+        .min(1)
+        .max(MAX_FILE_LOCATION_EDITS)
+        .refine((files) => new Set(files.map((file) => file.fileId)).size === files.length)
+});
+
+const GroupMoveFileSchema = z.object({
+    accountId: z.string().min(1),
+    fileId: Sha256HexSchema,
+    mediaKey: z.string().min(1)
+});
+
+export const GroupMoveRequestSchema = z.object({
+    folder: DisplayFolderSchema,
+    files: z
+        .array(GroupMoveFileSchema)
+        .min(1)
+        .max(MAX_FILE_LOCATION_EDITS)
+        .refine((files) => {
+            const keys = files.map(({ accountId, fileId }) => accountId + ':' + fileId);
+            return new Set(keys).size === files.length;
+        })
+});
+
+export type FileLocationEdit = z.infer<typeof FileLocationEditSchema>;
+export type AccountFileLocationEdit = FileLocationEdit & { accountId: string };
+export type GroupMoveRequest = z.infer<typeof GroupMoveRequestSchema>;
+
 export const SplitHeaderSchema = z
     .object({
         fileHash: Sha256HexSchema,
@@ -60,6 +104,8 @@ const RemoteBmpObjectSchema = z.object({
     chunkIndex: z.int().nonnegative(),
     isLast: z.boolean(),
     originalName: z.string().min(1).optional(),
+    displayName: FileNameSchema.optional(),
+    displayFolder: DisplayFolderSchema.optional(),
     folder: FolderPathSchema.optional(),
     size: z.number().nonnegative(),
     at: z.int().nonnegative(),
@@ -88,13 +134,25 @@ export const LibraryWarningSchema = z.object({
 export const LibraryResponseSchema = z.object({
     items: z.array(RemoteBmpSchema),
     nextPageToken: z.string(),
+    providerPages: z.int().nonnegative().optional(),
+    partial: z.boolean().optional(),
     warnings: z.array(LibraryWarningSchema).optional()
 });
 
 export const ErrorResponseSchema = z.object({ error: z.string() });
 
+export const MAX_LIBRARY_BATCH_PAGES = 5;
+const LibraryBatchDepthSchema = z.int().min(1).max(MAX_LIBRARY_BATCH_PAGES);
+
+export const LibraryBatchResponseSchema = LibraryResponseSchema.extend({
+    pageTokens: z.array(z.string()).min(1).max(MAX_LIBRARY_BATCH_PAGES)
+});
+
 /** HTTP clients send no credentials; the server adds the signed-in user's account. */
-export const LibraryPageRequestSchema = z.object({ pageToken: z.string().optional() });
+export const LibraryPageRequestSchema = z.object({
+    pageToken: z.string().optional(),
+    pageCount: LibraryBatchDepthSchema.optional()
+});
 
 export const FileActionRequestSchema = z.object({
     action: z.enum(FileActionKind),

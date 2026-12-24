@@ -1,4 +1,8 @@
 <script lang="ts">
+    import { Button } from 'noph-ui';
+    import { setContext } from 'svelte';
+    import { FILE_LOCATION_CONTROLS } from '#browser/drive/file-locations.svelte';
+    import MoveDock from '#components/MoveDock.svelte';
     import { FileActionKind } from '@madkarmaa/phodrive-core/models';
     import { fade } from 'svelte/transition';
     import { prefersReducedMotion } from 'svelte/motion';
@@ -22,7 +26,10 @@
 
     let { drive, share, working, uploadDisabled, onupload }: Props = $props();
 
-    const { library, settings, context } = $derived(drive);
+    const { library, settings, context, locations } = $derived(drive);
+    setContext(FILE_LOCATION_CONTROLS, () => locations);
+    let moveButton = $state<HTMLElement>();
+    let filesHeading = $state<HTMLHeadingElement>();
     const disabled = $derived(working || library.loading);
     const foldersDisabled = $derived(library.loading && library.files.length === 0);
     const filtered = $derived(!!(library.searchTerm || library.typeFilter || library.modifiedDays));
@@ -34,7 +41,12 @@
 
 <div class="flex flex-1 flex-col" in:fade={{ duration: prefersReducedMotion.current ? 0 : 160 }}>
     <div class="workspace-heading">
-        <h1 id="files-heading" class="flex min-w-0 flex-wrap items-center gap-1">
+        <h1
+            id="files-heading"
+            bind:this={filesHeading}
+            tabindex="-1"
+            class="flex min-w-0 flex-wrap items-center gap-1"
+        >
             <button
                 type="button"
                 class="max-w-[min(22rem,100%)] truncate rounded text-left hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
@@ -59,47 +71,100 @@
         <LayoutToggle bind:layout={settings.fileLayout} />
     </div>
 
-    <FileFilters
-        types={library.availableTypes}
-        bind:type={library.typeFilter}
-        bind:days={library.modifiedDays}
-        bind:sort={settings.fileSort}
-    />
-    <FileDrop
-        disabled={disabled || uploadDisabled || drive.confirmOpen || drive.accountMenuOpen}
-        {destination}
-        {onupload}
-    >
-        <FileGrid
-            files={library.visibleFiles}
-            folders={library.folders}
-            layout={settings.fileLayout}
+    {#if locations.selected.length && !locations.moving}
+        <div
+            class="selection-bar flex min-h-13.5 flex-wrap items-start gap-2 pt-1 pb-3"
+            aria-label="Selected files"
+        >
+            <span class="mr-auto self-center text-sm tabular-nums" role="status"
+                >{locations.selected.length} selected</span
+            >
+            <Button
+                variant="text"
+                size="s"
+                disabled={locations.disabled}
+                bind:element={moveButton}
+                onclick={() => locations.startMove()}
+            >
+                Move…
+            </Button>
+            <Button
+                variant="text"
+                size="s"
+                disabled={locations.disabled}
+                onclick={() => {
+                    locations.clearSelection();
+                    filesHeading?.focus();
+                }}
+            >
+                Clear
+            </Button>
+        </div>
+    {:else}
+        <FileFilters
+            types={library.availableTypes}
+            bind:type={library.typeFilter}
+            bind:days={library.modifiedDays}
             bind:sort={settings.fileSort}
-            loading={library.loading}
-            loadFailed={library.loadFailed}
-            {filtered}
-            hasFiles={!!library.files.length}
-            hasMore={library.hasMore}
-            {disabled}
-            {foldersDisabled}
-            action={drive.fileAction}
-            onopenfolder={(path) => library.openFolder(path)}
-            ondownload={(item) => {
-                void drive.actOnFile(item, FileActionKind.Download);
-            }}
-            onshare={share ? (item) => share.requestFile(item) : undefined}
-            onsharefolder={share ? (path) => share.requestFolder(path) : undefined}
-            ondelete={(item) => drive.requestDelete(item)}
-            onrestoretrashed={(item) => {
-                if (item.trashedChunks?.length)
-                    void drive.actOnFile(
-                        { ...item, chunks: item.trashedChunks },
-                        FileActionKind.Restore
-                    );
-            }}
-            onmore={() => {
-                void library.load(false);
-            }}
         />
-    </FileDrop>
+    {/if}
+    <div class="min-w-0 flex-1" class:moving={locations.moving}>
+        <FileDrop
+            disabled={disabled ||
+                uploadDisabled ||
+                drive.confirmOpen ||
+                drive.accountMenuOpen ||
+                locations.moving}
+            {destination}
+            {onupload}
+        >
+            <FileGrid
+                files={library.visibleFiles}
+                folders={library.folders}
+                layout={settings.fileLayout}
+                bind:sort={settings.fileSort}
+                loading={library.loading}
+                loadFailed={library.loadFailed}
+                {filtered}
+                hasFiles={!!library.files.length}
+                hasMore={library.hasMore}
+                {disabled}
+                {foldersDisabled}
+                action={drive.fileAction}
+                onopenfolder={(path) => library.openFolder(path)}
+                ondownload={(item) => {
+                    void drive.actOnFile(item, FileActionKind.Download);
+                }}
+                onshare={share ? (item) => share.requestFile(item) : undefined}
+                onsharefolder={share && !locations.moving
+                    ? (path) => share.requestFolder(path)
+                    : undefined}
+                ondelete={(item) => drive.requestDelete(item)}
+                onrestoretrashed={(item) => {
+                    if (item.trashedChunks?.length)
+                        void drive.actOnFile(
+                            { ...item, chunks: item.trashedChunks },
+                            FileActionKind.Restore
+                        );
+                }}
+                onmore={() => {
+                    void library.load(false);
+                }}
+            />
+        </FileDrop>
+    </div>
+    {#if locations.moving}
+        <MoveDock
+            {locations}
+            onclose={(moved) => (moved ? filesHeading : (moveButton ?? filesHeading))?.focus()}
+        />
+    {/if}
 </div>
+
+<style>
+    /* In move mode the folders pick the destination; dim the files so the folders stand out. */
+    .moving :global(.file-list),
+    .moving :global(.file-card) {
+        opacity: 0.45;
+    }
+</style>
