@@ -53,8 +53,9 @@ export function readLibrarySnapshot(
         let pages = 0;
 
         const depth = Math.max(1, pageCount);
-        while (pages < depth) {
-            const batchDepth = Math.min(depth - pages, MAX_LIBRARY_BATCH_PAGES);
+        // A listing cut short by the cold-probe limit must finish, or the snapshot would miss files.
+        while (pages < depth || partial) {
+            const batchDepth = Math.min(Math.max(1, depth - pages), MAX_LIBRARY_BATCH_PAGES);
             const received = await requestLibrary(nextPageToken, accountId, batchDepth).andThen(
                 (value) => schemaResult(LibraryBatchResponseSchema, value, 'Could not load files.')
             );
@@ -95,7 +96,6 @@ export function readLibrarySnapshot(
             items: [...items.values()],
             nextPageToken,
             warnings: [...warnings.values()],
-            ...(partial ? { partial } : {}),
             pages
         });
     });

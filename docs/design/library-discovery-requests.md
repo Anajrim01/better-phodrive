@@ -145,8 +145,10 @@ The tests in `core/tests/server/library-request-budget.test.ts`,
 ## Refresh
 
 `/api/library` scans up to five provider pages and at most 16 cold candidates
-per response. The first request can start at most 34 Google requests: one
+per response. A one-page request can start at most 34 Google requests: one
 auth POST, one listing POST, and up to 16 PrepareDownload and range GET pairs.
+A five-page refresh batch can start 38, because it reads four more listings.
+A refresh repeats requests until it finishes any listing the limit cut short.
 If probe and listing budget remains, a metadata-only lookahead can identify an
 empty terminal sync page. A partially scanned listing can return a continuation
 without any files. Resuming validates the order of the media keys, allowing a

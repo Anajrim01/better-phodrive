@@ -200,7 +200,7 @@ test('an empty group loads nothing and does not fall back to an account', async 
     expect(library.loadFailed).toBe(false);
 });
 
-test('refresh respects member depth and preserves files from a partial snapshot', async () => {
+test('refresh respects member depth and replaces the files of every member', async () => {
     const group: GoogleAccountGroup = { id: 'group', name: 'Group', members: [A, B, C] };
     const pages = new Map<string, LibraryResponse>([
         ['account-a|', page([item(A.id, 'a1')], 'a2')],
@@ -219,7 +219,6 @@ test('refresh respects member depth and preserves files from a partial snapshot'
         asyncOk({
             items: [item(accountId, `${accountId}-fresh`)],
             nextPageToken: `${accountId}-next`,
-            partial: accountId === B.id,
             pages: depth
         })
     );
@@ -237,8 +236,8 @@ test('refresh respects member depth and preserves files from a partial snapshot'
     ]);
     expect(library.chunks.map((chunk) => chunk.mediaKey).sort()).toEqual([
         'account-a-fresh',
-        'account-c-fresh',
-        'b1'
+        'account-b-fresh',
+        'account-c-fresh'
     ]);
 });
 
