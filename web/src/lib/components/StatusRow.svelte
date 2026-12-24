@@ -33,7 +33,7 @@
             class="text-xs tabular-nums"
             class:text-error={failed}
             class:text-muted={!failed}
-            role={failed ? 'alert' : 'status'}
+            role={failed ? 'alert' : status === UploadJobStatus.Active ? undefined : 'status'}
         >
             {detail}
         </p>

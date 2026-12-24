@@ -12,11 +12,21 @@
         label: string;
         heading: string;
         note?: string;
+        /** Running work keeps the panel, because it holds the only Cancel button. */
+        running: boolean;
         action?: Snippet;
         children: Snippet;
     }
 
-    let { open = $bindable(false), label, heading, note = '', action, children }: Props = $props();
+    let {
+        open = $bindable(false),
+        label,
+        heading,
+        note = '',
+        running,
+        action,
+        children
+    }: Props = $props();
 
     let collapsed = $state(false);
 </script>
@@ -46,12 +56,14 @@
                 class={['transition-transform', collapsed && 'rotate-180']}
             />
         </IconButton>
-        <IconButton
-            size="s"
-            aria-label={`Close ${label}`}
-            title={`Close ${label}`}
-            onclick={() => (open = false)}><IconClose aria-hidden="true" /></IconButton
-        >
+        {#if !running}
+            <IconButton
+                size="s"
+                aria-label={`Close ${label}`}
+                title={`Close ${label}`}
+                onclick={() => (open = false)}><IconClose aria-hidden="true" /></IconButton
+            >
+        {/if}
     </header>
 
     {#if !collapsed}

@@ -44,8 +44,9 @@
         {/if}
         <ul class="mt-4 list-none border-t border-border p-0 text-sm" aria-label="Files">
             {#each targets as file (fileKey(file))}
+                {@const path = [file.folder, file.name].filter(Boolean).join('/')}
                 <li class="flex justify-between gap-4 border-b border-border py-2">
-                    <span class="truncate" title={file.name}>{file.name}</span>
+                    <span class="truncate" title={path}>{path}</span>
                     <span class="shrink-0 text-muted tabular-nums"
                         >{file.complete
                             ? prettyBytes(fileBytes(file))

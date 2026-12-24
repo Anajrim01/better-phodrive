@@ -51,6 +51,7 @@
     bind:open
     label="upload status"
     {heading}
+    running={busy}
     note={busy && waiting ? 'Google Photos is limiting requests.' : ''}
 >
     {#snippet action()}

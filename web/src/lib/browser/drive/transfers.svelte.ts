@@ -1,5 +1,5 @@
 import type { ApplicationError } from '@madkarmaa/phodrive-core/errors';
-import { fileKey, type FileGroup } from '@madkarmaa/phodrive-core/files';
+import { fileKey, ownerKey, type FileGroup } from '@madkarmaa/phodrive-core/files';
 import { FileActionKind, UploadJobStatus } from '@madkarmaa/phodrive-core/models';
 import { runFileAction, type FileActionContext } from '#browser/drive/file-actions';
 import type { DriveLibrary } from '#browser/drive/library.svelte';
@@ -56,6 +56,21 @@ function remainingFile(
     const known = new Set(file.chunks.map((chunk) => chunk.mediaKey));
 
     return current?.chunks.every((chunk) => known.has(chunk.mediaKey)) ? current : null;
+}
+
+/** Whether every chunk is already where the action puts it, whatever the last answer said. */
+function isApplied(library: DriveLibrary, file: FileGroup, action: FileActionKind): boolean {
+    if (action === FileActionKind.Download) return false;
+
+    const keys = new Set(file.chunks.map((chunk) => chunk.mediaKey));
+    const found = library.chunks.filter(
+        (chunk) => keys.has(chunk.mediaKey) && ownerKey(chunk) === ownerKey(file)
+    );
+    if (action === FileActionKind.DeleteForever) return !found.length;
+
+    const trashed = action === FileActionKind.Delete;
+
+    return found.length === keys.size && found.every((chunk) => !!chunk.trashed === trashed);
 }
 
 function retrySeconds(error: ApplicationError): number | null {
@@ -122,8 +137,15 @@ export class DriveTransfers {
         this.abort = null;
 
         // Google may have applied the cancelled request, so read back what really happened.
-        if (signal.aborted && this.action !== FileActionKind.Download)
-            await this.context.library.refresh();
+        if (!signal.aborted || this.action === FileActionKind.Download) return;
+
+        const { library } = this.context;
+        await library.refresh();
+        // A file missing from a partly loaded library may simply not be loaded.
+        if (this.action === FileActionKind.DeleteForever && library.hasMore) return;
+
+        for (const job of jobs)
+            if (isApplied(library, job.file, this.action)) job.status = UploadJobStatus.Complete;
     }
 
     private async runJob(job: TransferJob, signal: AbortSignal) {
@@ -148,7 +170,7 @@ export class DriveTransfers {
                 Ok: () => null,
                 Err: (failure) => failure
             });
-            if (!error) {
+            if (!error || isApplied(this.context.library, job.file, this.action)) {
                 job.status = UploadJobStatus.Complete;
 
                 return;
@@ -169,7 +191,11 @@ export class DriveTransfers {
             await pause(seconds * 1_000, signal);
         }
 
-        job.fail(`${this.appliedSoFar(job)}Cancelled.`);
+        // Continuing a permanent deletion takes a new confirmation.
+        job.fail(
+            `${this.appliedSoFar(job)}Cancelled.`,
+            this.action !== FileActionKind.DeleteForever
+        );
     }
 
     /** A file can stop halfway, for example "5 of 8 chunks moved to Trash. ". */

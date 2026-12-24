@@ -178,7 +178,7 @@
 
 <TransferPanel
     transfers={drive.transfers}
-    retryDisabled={actionsDisabled || drive.library.loading}
+    retryDisabled={actionsDisabled || drive.library.loading || drive.context.loading}
 />
 
 <UploadPanel

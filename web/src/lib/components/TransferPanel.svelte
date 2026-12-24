@@ -41,7 +41,13 @@
     });
 </script>
 
-<StatusPanel bind:open={transfers.panelOpen} label="file transfers" {heading} {note}>
+<StatusPanel
+    bind:open={transfers.panelOpen}
+    label="file transfers"
+    {heading}
+    {note}
+    running={transfers.running}
+>
     {#snippet action()}
         {#if transfers.running}
             <Button

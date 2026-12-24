@@ -73,11 +73,11 @@ export class DriveController {
             () => this.working || this.context.loading,
             () => this.context.current,
             feedback,
-            () => this.library.trashFiles
+            () => this.library.trashVisible
         );
         this.transfers = new DriveTransfers(
             { library: this.library, processing },
-            () => this.working || this.library.loading
+            () => this.working || this.library.loading || this.context.loading
         );
         this.account = new DriveAccount(this.library, () => !this.working, feedback);
         this.uploads = new DriveUploads(
@@ -221,6 +221,11 @@ export class DriveController {
         this.confirmTargets = [];
         this.confirmPermanent = false;
         if (!items.length) return;
+        if (this.working || this.library.loading) {
+            this.feedbackMessage = 'Files are refreshing. Try again in a moment.';
+
+            return;
+        }
 
         const current = items.flatMap((item) => confirmedFile(this.library, item, permanent) ?? []);
         if (current.length !== items.length) {
@@ -237,6 +242,10 @@ export class DriveController {
     async actOnFile(item: FileGroup, action: FileActionKind) {
         if (this.working || this.library.loading) return;
 
+        if (action !== FileActionKind.Download) {
+            this.locations.select(item, false);
+            this.trashSelection.select(item, false);
+        }
         this.fileAction = { fileId: item.fileId, kind: action };
         this.feedbackMessage = '';
 

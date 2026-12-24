@@ -128,6 +128,44 @@ test('cancelling stops the queue and reads the library back', async () => {
     expect(refresh).toHaveBeenCalledOnce();
 });
 
+test('a cancelled permanent delete needs a new confirmation to continue', async () => {
+    const drive = driveWith(file('a', true), file('b', true));
+    vi.spyOn(drive.library, 'refresh').mockResolvedValue();
+    const bodies = mockActions(() => ({ applied: [], error: 'Limited.', retryAfterSeconds: 60 }));
+
+    const running = drive.transfers.start(drive.library.trashFiles, FileActionKind.DeleteForever);
+    await vi.waitFor(() => expect(drive.transfers.jobs[0].retryAt).not.toBeNull());
+    drive.transfers.cancel();
+    await running;
+    await drive.transfers.retry();
+
+    expect(bodies).toHaveLength(1);
+    expect(drive.library.trashFiles).toHaveLength(2);
+});
+
+test('work that Google applied counts as done, even when the answer was an error', async () => {
+    const drive = driveWith(file('a'));
+    mockActions((body) => ({ applied: body.chunks, error: 'Cleanup failed.' }));
+
+    await drive.transfers.start(drive.library.files, FileActionKind.Delete);
+
+    expect(drive.transfers.jobs[0].status).toBe(UploadJobStatus.Complete);
+});
+
+test('a search hides files from the Trash selection, and a deleted file leaves it', async () => {
+    const drive = driveWith(file('a', true), file('b', true));
+    mockActions();
+    drive.trashSelection.selectAll(drive.library.trashFiles, true);
+    drive.library.searchTerm = 'a.bin';
+    expect(drive.trashSelection.selected.map((item) => item.name)).toEqual(['a.bin']);
+
+    drive.library.searchTerm = '';
+    await drive.actOnFile(drive.library.trashFiles[0], FileActionKind.Restore);
+    await drive.actOnFile(drive.library.files[0], FileActionKind.Delete);
+    expect(drive.library.trashFiles).toHaveLength(2);
+    expect(drive.trashSelection.selected.map((item) => item.name)).toEqual(['b.bin']);
+});
+
 test('Trash has its own selection, and permanent deletion needs unchanged files', async () => {
     const drive = driveWith(file('a'), file('b', true), file('c', true));
     const bodies = mockActions();
