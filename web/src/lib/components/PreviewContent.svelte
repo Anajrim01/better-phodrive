@@ -26,9 +26,12 @@
     const total = $derived(fileBytes(file));
     const size = $derived(prettyBytes(total));
     const kind = $derived(preview.type?.kind);
-    // Some phone browsers cannot show a PDF inside a page.
-    const viewable = $derived(!!kind && (kind !== 'pdf' || navigator.pdfViewerEnabled !== false));
-    const unplayable = () => preview.fail('This browser cannot open this file.');
+
+    function unplayable({ currentTarget }: { currentTarget: Element }) {
+        // The browser can report a file that has already been left.
+        if (currentTarget.getAttribute('src') === preview.url)
+            preview.fail('This browser cannot open this file.');
+    }
 </script>
 
 {#snippet download()}
@@ -37,7 +40,7 @@
     >
 {/snippet}
 
-{#if !viewable}
+{#if !kind}
     <PreviewMessage
         icon={IconNoPreview}
         title={`No preview for ${fileType(file.name)} files`}
@@ -93,7 +96,13 @@
     <iframe class="size-full rounded-lg border-0 bg-white" src={preview.url} title={file.name}
     ></iframe>
 {:else}
-    <div class="size-full max-w-200 overflow-auto rounded-lg bg-card p-6">
+    <!-- svelte-ignore a11y_no_noninteractive_tabindex (focus lets the keyboard scroll the text) -->
+    <div
+        class="size-full max-w-200 overflow-auto rounded-lg bg-card p-6 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary"
+        role="region"
+        aria-label="File contents"
+        tabindex="0"
+    >
         {#if total > PREVIEW_TEXT_BYTES}
             <p class="m-0 mb-4 text-xs text-muted">
                 Showing the first {prettyBytes(PREVIEW_TEXT_BYTES)}. Download the file to see all of

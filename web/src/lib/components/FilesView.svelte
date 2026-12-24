@@ -187,6 +187,7 @@
     <FilePreview
         {preview}
         file={preview.file}
+        bind:feedback={drive.feedbackMessage}
         {disabled}
         ondownload={download}
         onshare={share ? (item) => share.requestFile(item) : undefined}

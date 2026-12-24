@@ -4,6 +4,7 @@
     import { onMount } from 'svelte';
     import { fileBytes, type FileGroup } from '@madkarmaa/phodrive-core/files';
     import type { DrivePreview } from '#browser/drive/preview.svelte';
+    import ErrorFeedback from '#components/ErrorFeedback.svelte';
     import LocalizedDate from '#components/LocalizedDate.svelte';
     import PreviewContent from '#components/PreviewContent.svelte';
     import IconBack from '~icons/material-symbols/arrow-back';
@@ -18,13 +19,23 @@
         preview: DrivePreview;
         file: FileGroup;
         disabled: boolean;
+        feedback: string;
         ondownload: (file: FileGroup) => void;
         onshare?: (file: FileGroup) => void;
         ondelete: (file: FileGroup) => void;
         onclosed: () => void;
     }
 
-    let { preview, file, disabled, ondownload, onshare, ondelete, onclosed }: Props = $props();
+    let {
+        preview,
+        file,
+        disabled,
+        feedback = $bindable(),
+        ondownload,
+        onshare,
+        ondelete,
+        onclosed
+    }: Props = $props();
     let dialog = $state<HTMLDialogElement>();
     const position = $derived(`${preview.index + 1} of ${preview.count}`);
     const downloadDisabled = $derived(disabled || !file.complete);
@@ -39,6 +50,8 @@
     });
 
     function navigate(event: KeyboardEvent) {
+        // With a modifier the arrows select text or go back in the browser.
+        if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
         // Players use the arrow keys to seek, and a dialog opened on top has its own keys.
         if (event.target instanceof HTMLMediaElement) return;
         const owner = event.target instanceof Element ? event.target.closest('dialog') : null;
@@ -119,6 +132,8 @@
         <span class="text-sm text-muted tabular-nums">{position}</span>
         {@render next()}
     </footer>
+    <!-- Everything outside an open modal dialog is inert, so messages have to be in here. -->
+    <ErrorFeedback bind:message={feedback} />
 </dialog>
 
 <style>

@@ -39,7 +39,9 @@ export function previewType(name: string): { kind: PreviewKind; mime: string } |
 
     const mime = Object.hasOwn(MEDIA_TYPES, extension) ? MEDIA_TYPES[extension] : undefined;
     if (!mime) return null;
-    if (mime === 'application/pdf') return { kind: 'pdf', mime };
+    if (mime === 'application/pdf')
+        // Some phone browsers cannot show a PDF inside a page.
+        return navigator.pdfViewerEnabled === false ? null : { kind: 'pdf', mime };
 
     return { kind: mime.split('/')[0] as 'image' | 'video' | 'audio', mime };
 }
