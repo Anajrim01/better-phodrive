@@ -1,60 +1,114 @@
 import { SERVER_ERRORS, type ServerError } from '../../errors';
 import { Err, Ok, type AsyncResult } from 'results-ts';
-import type { RemoteBmp } from '../../../models';
+import type { LibraryWarning, RemoteBmp } from '../../../models';
+import { authenticatedHeaders, type PhotosHeaders } from '../auth';
 import { photosFetch, type Fetcher } from '../../fetcher';
-import { applyOverrides } from './overrides';
-import { readLibraryPage } from './page';
-import { readAccountOverrides, readAccountRevision, readAccountState } from './state';
+import { MAX_PROVIDER_PAGE_TOKEN_LENGTH, readListingPage } from './listing';
+import { scanLibraryPage } from './probe';
+import type { ChunkMetadataStore } from './metadata-store';
+import { defaultThrottle, type ThrottleScope } from '../throttle';
 
-export { clearProbeCache, configureProbeCache, flushProbeCache } from './probe-cache';
-export {
-    clearLibraryState,
-    configureLibraryState,
-    flushLibraryState,
-    readAccountOverrides,
-    readAccountState,
-    writeAccountOverrides
-} from './state';
-export { syncLibrary, type LibrarySyncResult } from './sync';
-
-const MAX_PAGE_TOKEN_LENGTH = 8192;
-
+/** A page of files with a continuation only when another file page exists. */
 export function listBmps(
     email: string,
     token: string,
     pageToken = '',
-    fetcher: Fetcher = photosFetch
-): AsyncResult<{ items: RemoteBmp[]; nextPageToken: string; revision: number }, ServerError> {
+    fetcher: Fetcher = photosFetch,
+    metadata?: ChunkMetadataStore,
+    scope?: ThrottleScope
+): AsyncResult<
+    {
+        items: RemoteBmp[];
+        nextPageToken: string;
+        warnings: LibraryWarning[];
+    },
+    ServerError
+> {
     const validated =
-        pageToken.length > MAX_PAGE_TOKEN_LENGTH ||
+        pageToken.length > MAX_PROVIDER_PAGE_TOKEN_LENGTH ||
         (pageToken && !/^[A-Za-z0-9_-]+$/.test(pageToken))
             ? Err(SERVER_ERRORS.INVALID_PAGE_TOKEN)
             : Ok(pageToken);
-
-    const revision = readAccountRevision(email);
+    const throttle = scope ?? { key: email, coordinator: defaultThrottle };
 
     return validated
-        .andThenAsync(() => readLibraryPage(email, token, pageToken, undefined, fetcher))
-        .map((page) => {
-            const overrides = readAccountOverrides(email);
-            const items = page.items.map((item) => applyOverrides(item, overrides));
-            const seen = new Set(items.map((item) => item.mediaKey));
-            const state = readAccountState(email);
+        .andThenAsync(() => authenticatedHeaders(email, token, fetcher, throttle))
+        .andThenAsync((headers) => {
+            const visited = new Set<string>();
+            return findFilePage(
+                pageToken,
+                headers,
+                fetcher,
+                visited,
+                metadata,
+                throttle
+            ).andThenAsync(async ({ items, warnings, nextPageToken }) => {
+                if (!nextPageToken) return Ok({ items, warnings, nextPageToken });
 
-            for (const mediaKey of page.trashedMediaKeys) {
-                if (seen.has(mediaKey)) continue;
-
-                const known = state?.items.get(mediaKey);
-                if (!known) continue;
-
-                items.push({ ...known, trashedAt: known.trashedAt ?? Date.now() });
-                seen.add(mediaKey);
-            }
-
-            return {
-                items,
-                nextPageToken: page.nextPageToken,
-                revision
-            };
+                return await findFilePage(
+                    nextPageToken,
+                    headers,
+                    fetcher,
+                    visited,
+                    metadata,
+                    throttle,
+                    true
+                ).map((next) => ({
+                    items,
+                    warnings: [...warnings, ...next.warnings],
+                    nextPageToken: next.items.length ? next.requestToken : ''
+                }));
+            });
         });
 }
+
+function findFilePage(
+    pageToken: string,
+    headers: PhotosHeaders,
+    fetcher: Fetcher,
+    visited: Set<string>,
+    metadata: ChunkMetadataStore | undefined,
+    scope: ThrottleScope,
+    lookahead = false
+): AsyncResult<
+    {
+        items: RemoteBmp[];
+        nextPageToken: string;
+        requestToken: string;
+        warnings: LibraryWarning[];
+    },
+    ServerError
+> {
+    return Ok(undefined).andThenAsync(async () => {
+        let nextPageToken = pageToken;
+        const skippedWarnings: LibraryWarning[] = [];
+
+        while (true) {
+            const requestToken = nextPageToken;
+            if (visited.has(requestToken)) return Err(SERVER_ERRORS.REPEATED_LIBRARY_PAGE);
+
+            visited.add(requestToken);
+
+            const received = await readListingPage(requestToken, headers, fetcher, scope)
+                .andThenAsync((page) =>
+                    scanLibraryPage(page, headers, fetcher, metadata, scope, { lookahead })
+                )
+                .map((page) => {
+                    nextPageToken = page.nextPageToken;
+                    return { ...page, requestToken };
+                });
+            if (received.isErr()) return received;
+
+            const page = received.unwrap();
+            if (page.items.length > 0 || !page.nextPageToken)
+                return Ok({
+                    ...page,
+                    warnings: [...skippedWarnings, ...page.warnings]
+                });
+
+            skippedWarnings.push(...page.warnings);
+        }
+    });
+}
+
+export type { ChunkMetadataRecord, ChunkMetadataStore } from './metadata-store';

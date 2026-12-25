@@ -1,46 +1,85 @@
-import type { ServerError } from '../../errors';
-import type { Result } from 'results-ts';
-import { LIBRARY_PAGE_REQUEST, LIBRARY_STATE_REQUEST } from './requests';
-import { bytes, parse, encodeFields, type Field } from '../../protobuf';
+import { type ServerError } from '../../errors';
+import { Err, Ok, type Result } from 'results-ts';
+import type { LibraryWarning } from '../../../models';
+import { LIBRARY_PAGE_REQUEST } from './requests';
+import { bytes, encodeFields, parse, walkFields } from '../../protobuf';
+import { parseLibraryItem, singleBytesSlice } from './item-parser';
 
-export { parseLibraryPage, type LibraryCandidate, type ParsedLibraryPage } from './metadata-page';
+export function pageRequest(resume: Buffer): Result<Buffer, ServerError> {
+    const envelope = parse(Buffer.from(LIBRARY_PAGE_REQUEST, 'base64')).andThen((fields) =>
+        bytes(fields, 1)
+            .andThen(parse)
+            .map((outer) => ({ fields, outer }))
+    );
 
-function requestWithOuter(
-    base64: string,
-    update: (outer: Field[]) => Field[]
-): Result<Buffer, ServerError> {
-    return parse(Buffer.from(base64, 'base64'))
-        .andThen((fields) =>
-            bytes(fields, 1)
-                .andThen(parse)
-                .map((outer) => ({ fields, outer }))
-        )
-        .map(({ fields, outer }) =>
-            encodeFields(
-                fields.map((field) =>
-                    field.number === 1 ? { number: 1, value: encodeFields(update(outer)) } : field
-                )
+    return envelope.map(({ fields, outer }) => {
+        // The resume token belongs at 1.4; 1.1 contains the media metadata mask.
+        const updatedOuter = outer.filter((field) => field.number !== 4);
+        updatedOuter.push({ number: 4, value: resume });
+
+        return encodeFields(
+            fields.map((field) =>
+                field.number === 1 ? { number: 1, value: encodeFields(updatedOuter) } : field
             )
         );
-}
-
-export function pageRequest(resume: Buffer, syncToken?: Buffer): Result<Buffer, ServerError> {
-    return requestWithOuter(LIBRARY_PAGE_REQUEST, (outer) => {
-        // The resume token belongs at 1.4; 1.6 is the sync context; 1.1 is the metadata mask.
-        const updated = outer.filter(
-            (field) => field.number !== 4 && (syncToken === undefined || field.number !== 6)
-        );
-        updated.push({ number: 4, value: resume });
-        if (syncToken !== undefined) updated.push({ number: 6, value: syncToken });
-
-        return updated;
     });
 }
 
-/** The first delta call is a state request with 1.6 set and no resume field. */
-export function stateRequest(syncToken: Buffer): Result<Buffer, ServerError> {
-    return requestWithOuter(LIBRARY_STATE_REQUEST, (outer) => [
-        ...outer.filter((field) => field.number !== 4 && field.number !== 6),
-        { number: 6, value: syncToken }
-    ]);
+export type LibraryCandidate = {
+    size: number;
+    at: number;
+    mediaKey: string;
+    sha1: string;
+    trashed?: boolean;
+};
+
+export function parseLibraryPage(
+    data: Buffer
+): Result<
+    { items: LibraryCandidate[]; nextPageToken: string; warnings: LibraryWarning[] },
+    ServerError
+> {
+    const outer = singleBytesSlice(data, 0, data.length, 1);
+    if ('code' in outer) return Err(outer);
+
+    const items: LibraryCandidate[] = [];
+    let failedCount = 0;
+    let nextTokenOffset = 0;
+    let nextTokenLength = 0;
+    let nextTokenSeen = false;
+
+    const pageError = walkFields(
+        data,
+        outer.offset,
+        outer.offset + outer.length,
+        (field) => {
+            if (field === 1) nextTokenSeen = true;
+        },
+        (field, offset, length) => {
+            if (field === 1 && !nextTokenSeen) {
+                nextTokenSeen = true;
+                nextTokenOffset = offset;
+                nextTokenLength = length;
+                return;
+            }
+            if (field !== 2) return;
+
+            const parsed = parseLibraryItem(data, offset, offset + length);
+            if (!parsed) return;
+            if ('code' in parsed) failedCount++;
+            else items.push(parsed);
+        }
+    );
+    if (pageError) return Err(pageError);
+
+    const warnings: LibraryWarning[] = failedCount
+        ? [{ code: 'ENTRY_PARSE_FAILED', count: failedCount }]
+        : [];
+    const nextPageToken = data.toString(
+        'base64url',
+        nextTokenOffset,
+        nextTokenOffset + nextTokenLength
+    );
+
+    return Ok({ items, nextPageToken, warnings });
 }

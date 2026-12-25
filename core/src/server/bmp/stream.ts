@@ -1,35 +1,32 @@
 import { createHash } from 'node:crypto';
 import { Err, Ok, type AsyncResult, type Result } from 'results-ts';
 import type { SplitHeader } from '../../models';
-import {
-    decodeSplitHeader,
-    MAX_PHOTOS_BMP_BYTES,
-    MAX_SPLIT_HEADER_BYTES,
-    splitHeaderByteLength
-} from './index';
+import { MAX_SPLIT_HEADER_BYTES, splitHeaderByteLength } from './index';
+import { checkDownloadedPrefix } from './prefix';
 import { SERVER_ERRORS, type ServerError } from '../errors';
+
+const EMPTY = new Uint8Array(0);
+
+function hasNonZeroByte(block: Uint8Array, start: number): boolean {
+    for (let i = start; i < block.length; i++) if (block[i] !== 0) return true;
+
+    return false;
+}
 
 /** Retain only the split header and the current network block, never a whole BMP. */
 export class SplitBmpReader {
     private readonly hash = createHash('sha1');
-    private pending: Uint8Array = new Uint8Array(0);
+    private pending: Uint8Array = EMPTY;
     private received = 0;
     private offset = 0;
     private totalSize = 0;
     private payloadEnd = 0;
     private closed = false;
-    private chunkHeader: SplitHeader | null = null;
 
     private constructor(
         private readonly reader: ReadableStreamDefaultReader<Uint8Array>,
         private readonly sha1: string
     ) {}
-
-    get header(): SplitHeader {
-        if (!this.chunkHeader) throw new Error('Split header is not available');
-
-        return this.chunkHeader;
-    }
 
     static open(
         response: Response,
@@ -53,20 +50,18 @@ export class SplitBmpReader {
         });
     }
 
-    private readBlock(): AsyncResult<Uint8Array | null, ServerError> {
-        return Ok(undefined).andThenAsync(async () => {
-            try {
-                const next = await this.reader.read();
-                if (next.done) return Ok(null);
+    private async nextRawBlock(): Promise<Uint8Array | null | ServerError> {
+        try {
+            const next = await this.reader.read();
+            if (next.done) return null;
 
-                this.received += next.value.byteLength;
-                this.hash.update(next.value);
+            this.received += next.value.byteLength;
+            this.hash.update(next.value);
 
-                return Ok(next.value);
-            } catch {
-                return Err(SERVER_ERRORS.COULD_NOT_READ_THE_DOWNLOADED_FILE);
-            }
-        });
+            return next.value;
+        } catch {
+            return SERVER_ERRORS.COULD_NOT_READ_THE_DOWNLOADED_FILE;
+        }
     }
 
     private readHeader(length: number, expected: SplitHeader): AsyncResult<void, ServerError> {
@@ -75,48 +70,20 @@ export class SplitBmpReader {
 
             const prefix = new Uint8Array(length);
             while (this.offset < length) {
-                const next = await this.readBlock();
-                if (next.isErr()) return next;
+                const block = await this.nextRawBlock();
+                if (block === null) return Err(SERVER_ERRORS.INVALID_DOWNLOADED_BMP);
+                if ('code' in block) return Err(block);
 
-                const copied = next.andThen((block) => {
-                    if (block === null) return Err(SERVER_ERRORS.INVALID_DOWNLOADED_BMP);
-
-                    const remaining = length - this.offset;
-                    const part = block.subarray(0, remaining);
-                    prefix.set(part, this.offset);
-                    this.offset += part.length;
-                    this.pending = block.subarray(part.length);
-
-                    return Ok(undefined);
-                });
-                if (copied.isErr()) return copied;
+                const part = block.subarray(0, prefix.length - this.offset);
+                prefix.set(part, this.offset);
+                this.offset += part.length;
+                this.pending = block.subarray(part.length);
             }
 
-            this.totalSize = new DataView(prefix.buffer).getUint32(2, true);
-            if (this.totalSize > MAX_PHOTOS_BMP_BYTES || this.received > this.totalSize)
-                return Err(SERVER_ERRORS.INVALID_DOWNLOADED_BMP);
-
-            return decodeSplitHeader(prefix, this.totalSize).andThen(
-                ({ header, payloadOffset }): Result<void, ServerError> => {
-                    if (
-                        header.fileHash !== expected.fileHash ||
-                        header.fileId !== expected.fileId ||
-                        header.chunkIndex !== expected.chunkIndex ||
-                        header.flags !== expected.flags ||
-                        header.payloadSize !== expected.payloadSize ||
-                        header.originalSize !== expected.originalSize ||
-                        header.fileName !== expected.fileName ||
-                        header.folder !== expected.folder ||
-                        payloadOffset !== length
-                    )
-                        return Err(SERVER_ERRORS.DOWNLOAD_CHUNK_MISMATCH);
-
-                    this.chunkHeader = header;
-                    this.payloadEnd = payloadOffset + header.payloadSize;
-
-                    return Ok(undefined);
-                }
-            );
+            return checkDownloadedPrefix(prefix, expected, this.received).map((layout) => {
+                this.totalSize = layout.totalSize;
+                this.payloadEnd = layout.payloadEnd;
+            });
         });
     }
 
@@ -124,44 +91,43 @@ export class SplitBmpReader {
     readPayload(): AsyncResult<Uint8Array | null, ServerError> {
         return Ok(undefined).andThenAsync(async () => {
             while (!this.closed) {
-                const next = this.pending.length ? Ok(this.pending) : await this.readBlock();
-                this.pending = new Uint8Array(0);
+                let block: Uint8Array | null | ServerError;
+                if (this.pending.length) {
+                    block = this.pending;
+                    this.pending = EMPTY;
+                } else {
+                    block = await this.nextRawBlock();
+                }
                 if (this.closed) return Ok(null);
-                if (next.isErr()) return next;
+                if (block === null) return this.finish();
+                if ('code' in block) return Err(block);
 
-                const processed = next.andThen((block): Result<Uint8Array | null, ServerError> => {
-                    if (block === null) {
-                        if (this.received !== this.totalSize)
-                            return Err(SERVER_ERRORS.INVALID_DOWNLOADED_BMP);
-                        if (this.hash.digest('hex') !== this.sha1)
-                            return Err(SERVER_ERRORS.DOWNLOAD_INTEGRITY_FAILED);
+                if (this.received > this.totalSize)
+                    return Err(SERVER_ERRORS.INVALID_DOWNLOADED_BMP);
 
-                        this.closed = true;
-                        this.reader.releaseLock();
+                // Anything after the payload must be zero padding.
+                const payload = block.subarray(0, Math.max(0, this.payloadEnd - this.offset));
+                if (hasNonZeroByte(block, payload.length))
+                    return Err(SERVER_ERRORS.INVALID_DOWNLOADED_BMP);
 
-                        return Ok(null);
-                    }
-                    if (this.received > this.totalSize)
-                        return Err(SERVER_ERRORS.INVALID_DOWNLOADED_BMP);
-
-                    const payloadBytes = Math.max(0, this.payloadEnd - this.offset);
-                    const payload = block.subarray(0, payloadBytes);
-                    if (block.subarray(payload.length).some(Boolean))
-                        return Err(SERVER_ERRORS.INVALID_DOWNLOADED_BMP);
-
-                    this.offset += block.length;
-
-                    return Ok(payload);
-                });
-                const ready = processed.match({
-                    Ok: (payload) => payload === null || payload.length > 0,
-                    Err: () => true
-                });
-                if (ready) return processed;
+                this.offset += block.length;
+                if (payload.length) return Ok(payload);
             }
 
             return Ok(null);
         });
+    }
+
+    /** At the end of the body, the BMP must be complete and match its SHA-1. */
+    private finish(): Result<null, ServerError> {
+        if (this.received !== this.totalSize) return Err(SERVER_ERRORS.INVALID_DOWNLOADED_BMP);
+        if (this.hash.digest('hex') !== this.sha1)
+            return Err(SERVER_ERRORS.DOWNLOAD_INTEGRITY_FAILED);
+
+        this.closed = true;
+        this.reader.releaseLock();
+
+        return Ok(null);
     }
 
     close(): AsyncResult<void, ServerError> {
@@ -169,7 +135,7 @@ export class SplitBmpReader {
             if (this.closed) return Ok(undefined);
 
             this.closed = true;
-            this.pending = new Uint8Array(0);
+            this.pending = EMPTY;
 
             try {
                 await this.reader.cancel();
