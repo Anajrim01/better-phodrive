@@ -49,6 +49,12 @@
         };
     });
 
+    /** Browsers send `close` late, when another file may be open, so never wait for it. */
+    function close() {
+        dialog?.close();
+        preview.close();
+    }
+
     function navigate(event: KeyboardEvent) {
         // With a modifier the arrows select text or go back in the browser.
         if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
@@ -84,10 +90,17 @@
     bind:this={dialog}
     class="viewer bg-surface text-text"
     aria-labelledby="preview-title"
-    onclose={() => preview.close()}
+    oncancel={(event) => {
+        event.preventDefault();
+        close();
+    }}
+    onclose={() => {
+        // Unset once this viewer is gone; its late event must not close the next one.
+        if (dialog) preview.close();
+    }}
 >
     <header class="flex items-center gap-3 px-4 max-[800px]:gap-1 max-[800px]:px-2">
-        <IconButton title="Close preview" onclick={() => dialog?.close()}
+        <IconButton title="Close preview" onclick={close}
             ><IconBack aria-hidden="true" /></IconButton
         >
         <IconDescription
@@ -137,6 +150,11 @@
 </dialog>
 
 <style>
+    /* The page behind must not scroll or show its scrollbar. */
+    :global(html:has(.viewer[open])) {
+        overflow: hidden;
+    }
+
     .viewer[open] {
         display: grid;
         grid-template: 64px minmax(0, 1fr) / 72px minmax(0, 1fr) 72px;
