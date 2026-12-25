@@ -3,7 +3,9 @@
     import { setContext } from 'svelte';
     import { FILE_LOCATION_CONTROLS } from '#browser/drive/file-locations.svelte';
     import MoveDock from '#components/MoveDock.svelte';
+    import type { FileGroup } from '@madkarmaa/phodrive-core/files';
     import { FileActionKind } from '@madkarmaa/phodrive-core/models';
+    import { saveDownloadedFile } from '#browser/files';
     import { fade } from 'svelte/transition';
     import { prefersReducedMotion } from 'svelte/motion';
     import type { DriveController } from '#browser/drive/index.svelte';
@@ -11,8 +13,14 @@
     import FileDrop from '#components/FileDrop.svelte';
     import FileFilters from '#components/FileFilters.svelte';
     import FileGrid from '#components/FileGrid.svelte';
+    import FilePreview from '#components/FilePreview.svelte';
     import LayoutToggle from '#components/LayoutToggle.svelte';
+    import SelectionBar from '#components/SelectionBar.svelte';
+    import { focusIfLost } from '#lib/focus';
     import { folderLabel } from '#lib/folders';
+    import IconDelete from '~icons/material-symbols/delete-outline';
+    import IconDownload from '~icons/material-symbols/download';
+    import IconMove from '~icons/material-symbols/drive-file-move-outline';
 
     interface Props {
         drive: DriveController;
@@ -26,7 +34,7 @@
 
     let { drive, share, working, uploadDisabled, onupload }: Props = $props();
 
-    const { library, settings, context, locations } = $derived(drive);
+    const { library, settings, context, locations, preview } = $derived(drive);
     setContext(FILE_LOCATION_CONTROLS, () => locations);
     let moveButton = $state<HTMLElement>();
     let filesHeading = $state<HTMLHeadingElement>();
@@ -37,6 +45,19 @@
         context.current?.kind === 'group' ? context.current.group.name : 'My files'
     );
     const destination = $derived(folderLabel(heading, library.folder));
+
+    function download(item: FileGroup) {
+        // The open preview already holds this file, verified.
+        if (preview.blob && preview.file === item) {
+            saveDownloadedFile(preview.blob, item.name).inspectErr((error) => {
+                drive.feedbackMessage = error.message;
+            });
+
+            return;
+        }
+
+        void drive.actOnFile(item, FileActionKind.Download);
+    }
 </script>
 
 <div class="flex flex-1 flex-col" in:fade={{ duration: prefersReducedMotion.current ? 0 : 160 }}>
@@ -72,13 +93,16 @@
     </div>
 
     {#if locations.selected.length && !locations.moving}
-        <div
-            class="selection-bar flex min-h-13.5 flex-wrap items-start gap-2 pt-1 pb-3"
-            aria-label="Selected files"
-        >
-            <span class="mr-auto self-center text-sm tabular-nums" role="status"
-                >{locations.selected.length} selected</span
+        <SelectionBar selection={locations} onclosed={() => focusIfLost(filesHeading)}>
+            <Button
+                variant="text"
+                size="s"
+                disabled={locations.disabled}
+                onclick={() => drive.actOnFiles(locations.selected, FileActionKind.Download)}
             >
+                {#snippet start()}<IconDownload aria-hidden="true" />{/snippet}
+                Download
+            </Button>
             <Button
                 variant="text"
                 size="s"
@@ -86,20 +110,19 @@
                 bind:element={moveButton}
                 onclick={() => locations.startMove()}
             >
+                {#snippet start()}<IconMove aria-hidden="true" />{/snippet}
                 Move…
             </Button>
             <Button
                 variant="text"
                 size="s"
                 disabled={locations.disabled}
-                onclick={() => {
-                    locations.clearSelection();
-                    filesHeading?.focus();
-                }}
+                onclick={() => drive.requestDelete(...locations.selected)}
             >
-                Clear
+                {#snippet start()}<IconDelete aria-hidden="true" />{/snippet}
+                Delete
             </Button>
-        </div>
+        </SelectionBar>
     {:else}
         <FileFilters
             types={library.availableTypes}
@@ -131,10 +154,9 @@
                 {disabled}
                 {foldersDisabled}
                 action={drive.fileAction}
+                onopen={locations.moving ? undefined : (item) => preview.open(item)}
                 onopenfolder={(path) => library.openFolder(path)}
-                ondownload={(item) => {
-                    void drive.actOnFile(item, FileActionKind.Download);
-                }}
+                ondownload={download}
                 onshare={share ? (item) => share.requestFile(item) : undefined}
                 onsharefolder={share && !locations.moving
                     ? (path) => share.requestFolder(path)
@@ -160,6 +182,19 @@
         />
     {/if}
 </div>
+
+{#if preview.file}
+    <FilePreview
+        {preview}
+        file={preview.file}
+        bind:feedback={drive.feedbackMessage}
+        {disabled}
+        ondownload={download}
+        onshare={share ? (item) => share.requestFile(item) : undefined}
+        ondelete={(item) => drive.requestDelete(item)}
+        onclosed={() => focusIfLost(filesHeading)}
+    />
+{/if}
 
 <style>
     /* In move mode the folders pick the destination; dim the files so the folders stand out. */
